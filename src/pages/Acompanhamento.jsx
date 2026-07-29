@@ -42,8 +42,16 @@ export default function Acompanhamento({ onDataChange }) {
   const [toast, setToast] = useState(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(null);
 
+  // Filtered options (cascade when product selected)
+  const [filteredPlataformas, setFilteredPlataformas] = useState([]);
+  const [filteredContas, setFilteredContas] = useState([]);
+  const [filteredStatuses, setFilteredStatuses] = useState([]);
+
   useEffect(() => { loadFilters(); }, []);
   useEffect(() => { loadData(); }, [page, filterProduto, filterMes, filterStatus, filterPlataforma, filterConta, filterDataIni, filterDataFim]);
+  
+  // Cascade: when product filter changes, update sub-filters
+  useEffect(() => { loadSubFilters(); }, [filterProduto]);
 
   useEffect(() => {
     if (showInline && productSelectRef.current) {
@@ -57,7 +65,7 @@ export default function Acompanhamento({ onDataChange }) {
     // Usa RPC para pegar valores distintos direto do SQL (sem limite de linhas)
     const [filterData, ativosData] = await Promise.all([
       supabase.rpc('get_filter_options'),
-      supabase.from('v_produtos_ativos').select('*'),
+      supabase.from('produtos_ativos').select('*'),
     ]);
 
     if (filterData.data) {
@@ -68,6 +76,33 @@ export default function Acompanhamento({ onDataChange }) {
       setContas(f.contas || []);
     }
     if (ativosData.data) setProdutosAtivos(ativosData.data);
+  }
+
+  async function loadSubFilters() {
+    if (!filterProduto) {
+      // No product selected — show all options
+      setFilteredPlataformas(plataformas);
+      setFilteredContas(contas);
+      setFilteredStatuses(['Ativa', 'Pausada']);
+      return;
+    }
+    // Fetch distinct values for this product
+    const { data } = await supabase.from('registros')
+      .select('plataforma, conta, status')
+      .eq('produto', filterProduto)
+      .limit(5000);
+    if (data) {
+      setFilteredPlataformas([...new Set(data.map(r => r.plataforma).filter(Boolean))].sort());
+      setFilteredContas([...new Set(data.map(r => r.conta).filter(Boolean))].sort());
+      setFilteredStatuses([...new Set(data.map(r => r.status).filter(Boolean))].sort());
+      // Reset sub-filters if current value not in new options
+      const newPlats = new Set(data.map(r => r.plataforma).filter(Boolean));
+      const newContas = new Set(data.map(r => r.conta).filter(Boolean));
+      const newStats = new Set(data.map(r => r.status).filter(Boolean));
+      if (filterPlataforma && !newPlats.has(filterPlataforma)) setFilterPlataforma('');
+      if (filterConta && !newContas.has(filterConta)) setFilterConta('');
+      if (filterStatus && !newStats.has(filterStatus)) setFilterStatus('');
+    }
   }
 
   async function loadData() {
@@ -136,19 +171,21 @@ export default function Acompanhamento({ onDataChange }) {
   async function onInlineProductSelect(produtoNome) {
     setNewRow(prev => ({ ...prev, produto: produtoNome }));
     if (!produtoNome) return;
+    // Busca dados da tabela produtos_ativos (fonte primária)
     const ativo = produtosAtivos.find(p => p.produto === produtoNome);
+    // Busca último registro como fallback
     const { data } = await supabase.from('registros').select('*').eq('produto', produtoNome).order('dia', { ascending: false }).limit(1);
     const u = data?.[0];
     setNewRow(prev => ({
       ...prev, produto: produtoNome,
-      cod_produto: u?.cod_produto || prev.cod_produto,
+      cod_produto: ativo?.cod_produto || u?.cod_produto || prev.cod_produto,
       conta: ativo?.conta || u?.conta || prev.conta,
       plataforma: ativo?.plataforma || u?.plataforma || prev.plataforma,
       dominio: ativo?.dominio || u?.dominio || prev.dominio,
-      estrategia_lance: u?.estrategia_lance || prev.estrategia_lance,
-      orcamento_diario: u?.orcamento_diario || prev.orcamento_diario,
-      valor_cpa: u?.valor_cpa || prev.valor_cpa,
-      cotacao_dolar: u?.cotacao_dolar || prev.cotacao_dolar,
+      estrategia_lance: ativo?.estrategia_lance || u?.estrategia_lance || prev.estrategia_lance,
+      orcamento_diario: ativo?.orcamento_diario || u?.orcamento_diario || prev.orcamento_diario,
+      valor_cpa: ativo?.valor_cpa || u?.valor_cpa || prev.valor_cpa,
+      cotacao_dolar: ativo?.cotacao_dolar || u?.cotacao_dolar || prev.cotacao_dolar,
     }));
   }
 
@@ -261,11 +298,11 @@ export default function Acompanhamento({ onDataChange }) {
               {allProdutos.map(p=><option key={p} value={p}>{p}</option>)}
             </select></div>
           <div className="filter-group"><label className="filter-label">PLATAFORMA</label>
-            <select className="filter-select" value={filterPlataforma} onChange={e=>{setFilterPlataforma(e.target.value);setPage(0)}}><option value="">Todas</option>{plataformas.map(p=><option key={p} value={p}>{p}</option>)}</select></div>
+            <select className="filter-select" value={filterPlataforma} onChange={e=>{setFilterPlataforma(e.target.value);setPage(0)}}><option value="">Todas</option>{(filterProduto ? filteredPlataformas : plataformas).map(p=><option key={p} value={p}>{p}</option>)}</select></div>
           <div className="filter-group"><label className="filter-label">CONTA</label>
-            <select className="filter-select" value={filterConta} onChange={e=>{setFilterConta(e.target.value);setPage(0)}}><option value="">Todas</option>{contas.map(c=><option key={c} value={c}>{c}</option>)}</select></div>
+            <select className="filter-select" value={filterConta} onChange={e=>{setFilterConta(e.target.value);setPage(0)}}><option value="">Todas</option>{(filterProduto ? filteredContas : contas).map(c=><option key={c} value={c}>{c}</option>)}</select></div>
           <div className="filter-group"><label className="filter-label">STATUS</label>
-            <select className="filter-select" value={filterStatus} onChange={e=>{setFilterStatus(e.target.value);setPage(0)}}><option value="">Todos</option><option value="Ativa">Ativa</option><option value="Pausada">Pausada</option></select></div>
+            <select className="filter-select" value={filterStatus} onChange={e=>{setFilterStatus(e.target.value);setPage(0)}}><option value="">Todos</option>{(filterProduto ? filteredStatuses : ['Ativa','Pausada']).map(s=><option key={s} value={s}>{s}</option>)}</select></div>
         </div>
         <div className="table-controls" style={{ marginTop: 8, marginBottom: 0 }}>
           <div className="filter-group"><label className="filter-label">MÊS/ANO</label>
