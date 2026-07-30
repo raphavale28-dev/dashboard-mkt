@@ -33,8 +33,8 @@ function FinHeader() {
 
 function FinRow({ c, label, isTotal }) {
   const cls = isTotal ? 'fin-total' : '';
-  const sm = Number(c.saldo_mes||0), sa = Number(c.saldo_acum||0);
-  const d = (v) => Number(v||0) > 0 ? f$(v) : '-';
+  const sm=Number(c.saldo_mes||0),sa=Number(c.saldo_acum||0);
+  const d=(v)=>Number(v||0)>0?f$(v):'-';
   return (
     <tr className={cls}>
       <td style={{position:'sticky',left:0,background:isTotal?'rgba(100,100,180,0.08)':'var(--bg-card)',zIndex:1,textAlign:'left'}}>{label||c.periodo}</td>
@@ -50,6 +50,21 @@ function FinRow({ c, label, isTotal }) {
   );
 }
 
+// Generate month options from 2025-03 to current+3 months
+function getMonthOptions() {
+  const opts = [];
+  const now = new Date();
+  const end = new Date(now.getFullYear(), now.getMonth() + 3, 1);
+  let d = new Date(2025, 2, 1); // 2025-03
+  while (d <= end) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    opts.push(`${y}-${m}`);
+    d.setMonth(d.getMonth() + 1);
+  }
+  return opts.reverse(); // most recent first
+}
+
 export default function Financeiro() {
   const [totais, setTotais] = useState(null);
   const [consolidado, setConsolidado] = useState([]);
@@ -59,16 +74,18 @@ export default function Financeiro() {
   const [loading, setLoading] = useState(true);
   const [collapsed, setCollapsed] = useState({});
 
-  // CRUD financeiro plataforma
+  // Modal state
   const [showFinEdit, setShowFinEdit] = useState(false);
   const [finEditPlat, setFinEditPlat] = useState('');
   const [finEditData, setFinEditData] = useState([]);
-  const [finNewRow, setFinNewRow] = useState({ periodo: '', credito_bruto_usd: 0, credito_liq_usd: 0, saque_usd: 0, saque_brl: 0, pendente_usd: 0, pendente_brl: 0, cotacao: 5.07 });
+  const [finNewRow, setFinNewRow] = useState({ periodo:'', credito_bruto_usd:0, taxa_pct:1, saque_usd:0, saque_brl:0, pendente_usd:0, pendente_brl:0, cotacao:5.07 });
   const [toast, setToast] = useState(null);
+
+  const monthOptions = getMonthOptions();
 
   useEffect(() => { loadData(); }, []);
 
-  function showToast(msg, type='success') { setToast({msg,type}); setTimeout(()=>setToast(null),3000); }
+  function showToast(msg,type='success'){setToast({msg,type});setTimeout(()=>setToast(null),3000);}
 
   async function loadData() {
     const [t,c,f,p,fp] = await Promise.all([
@@ -96,6 +113,7 @@ export default function Financeiro() {
 
   if (loading) return <div className="loading">Carregando financeiro...</div>;
 
+  // === MENSAL MERGE ===
   const finMap={}; financeiro.forEach(f=>{finMap[f.periodo.substring(0,7)]=f;});
   let aG=0,aS=0,aV=0,aU=0,aB=0;
   const merged=consolidado.map(c=>{
@@ -115,6 +133,7 @@ export default function Financeiro() {
     saque_usd:meses.reduce((s,c)=>s+Number(c.saque_usd||0),0),saque_brl:meses.reduce((s,c)=>s+Number(c.saque_brl||0),0),
     pendente_usd:last.pendente_usd||0,pendente_brl:last.pendente_brl||0,cotacao:last.cotacao||0};}
 
+  // KPIs financeiros
   const totFin=financeiro.reduce((a,f)=>({credito:a.credito+Number(f.credito_bruto_usd||0),creditoLiq:a.creditoLiq+Number(f.credito_liq_usd||0),
     taxas:a.taxas+Number(f.taxa_conta_usd||0),saqueUsd:a.saqueUsd+Number(f.saque_usd||0),saqueBrl:a.saqueBrl+Number(f.saque_brl||0),
   }),{credito:0,creditoLiq:0,taxas:0,saqueUsd:0,saqueBrl:0});
@@ -126,10 +145,24 @@ export default function Financeiro() {
   const custoConv=totais?.total_vendas>0?Number(totais.total_custo)/Number(totais.total_vendas):0;
   const margem=Number(totais?.total_receita_brl)>0?((Number(totais.total_saldo)/Number(totais.total_receita_brl))*100):0;
 
+  // === PLATAFORMAS: merge operacional + financeiro, incluindo meses só financeiros ===
   const fpMap={}; finPlataforma.forEach(fp=>{fpMap[`${fp.plataforma}-${fp.periodo.substring(0,7)}`]=fp;});
-
   const platData={};
   porPlataforma.forEach(p=>{if(!platData[p.plataforma])platData[p.plataforma]={};const a=p.periodo.substring(0,4);if(!platData[p.plataforma][a])platData[p.plataforma][a]=[];platData[p.plataforma][a].push(p);});
+
+  // Add financial-only months to platData
+  finPlataforma.forEach(fp => {
+    const plat = fp.plataforma;
+    const periodo = fp.periodo.substring(0,7);
+    const ano = periodo.substring(0,4);
+    if (!platData[plat]) platData[plat] = {};
+    if (!platData[plat][ano]) platData[plat][ano] = [];
+    // Check if this month already exists in operational data
+    const exists = platData[plat][ano].some(p => p.periodo === periodo);
+    if (!exists) {
+      platData[plat][ano].push({ periodo, gastos_mes: 0, vendas_qty: 0, vendas_usd: 0, vendas_brl: 0, saldo_mes: 0 });
+    }
+  });
 
   function buildPlatRows(arr,plat){
     const sorted=[...arr].sort((a,b)=>a.periodo.localeCompare(b.periodo));
@@ -156,38 +189,43 @@ export default function Financeiro() {
 
   function toggle(k){setCollapsed(p=>({...p,[k]:!p[k]}));}
 
-  // === CRUD financeiro plataforma ===
+  // === MODAL CRUD ===
   function openFinEdit(plat) {
     const data = finPlataforma.filter(f => f.plataforma === plat).sort((a,b) => b.periodo.localeCompare(a.periodo));
     setFinEditData(data);
     setFinEditPlat(plat);
-    setFinNewRow({ periodo: '', credito_bruto_usd: 0, credito_liq_usd: 0, saque_usd: 0, saque_brl: 0, pendente_usd: 0, pendente_brl: 0, cotacao: 5.07 });
+    setFinNewRow({ periodo:'', credito_bruto_usd:0, taxa_pct:1, saque_usd:0, saque_brl:0, pendente_usd:0, pendente_brl:0, cotacao:5.07 });
     setShowFinEdit(true);
   }
+
+  // Auto-calc crédito líquido
+  const credLiq = Number(finNewRow.credito_bruto_usd) * (1 - Number(finNewRow.taxa_pct) / 100);
 
   async function saveFinRow() {
     if (!finNewRow.periodo) { showToast('Selecione o mês','error'); return; }
     const { error } = await supabase.from('financeiro_plataforma').upsert({
       periodo: finNewRow.periodo + '-01', plataforma: finEditPlat,
-      credito_bruto_usd: Number(finNewRow.credito_bruto_usd), credito_liq_usd: Number(finNewRow.credito_liq_usd),
+      credito_bruto_usd: Number(finNewRow.credito_bruto_usd),
+      credito_liq_usd: Math.round(credLiq * 100) / 100,
       saque_usd: Number(finNewRow.saque_usd), saque_brl: Number(finNewRow.saque_brl),
       pendente_usd: Number(finNewRow.pendente_usd), pendente_brl: Number(finNewRow.pendente_brl),
       cotacao: Number(finNewRow.cotacao),
     }, { onConflict: 'periodo,plataforma' });
     if (error) showToast('Erro: '+error.message,'error');
-    else { showToast('Salvo ✓'); loadData(); openFinEdit(finEditPlat); }
+    else { showToast('Salvo ✓'); loadData().then(() => openFinEdit(finEditPlat)); }
   }
 
   async function deleteFinRow(id) {
     const { error } = await supabase.from('financeiro_plataforma').delete().eq('id', id);
     if (error) showToast('Erro: '+error.message,'error');
-    else { showToast('Removido ✓'); loadData(); openFinEdit(finEditPlat); }
+    else { showToast('Removido ✓'); loadData().then(() => openFinEdit(finEditPlat)); }
   }
 
-  const inSt = { background:'var(--input-bg)',border:'1px solid var(--border)',color:'var(--text-primary)',padding:'5px 6px',borderRadius:4,fontSize:'0.72rem',fontFamily:'inherit',width:75,textAlign:'right' };
+  const inSt={background:'var(--input-bg)',border:'1px solid var(--border)',color:'var(--text-primary)',padding:'5px 6px',borderRadius:4,fontSize:'0.72rem',fontFamily:'inherit',width:80,textAlign:'right'};
 
   return (
     <div>
+      {/* KPIs */}
       <div className="kpi-grid">
         <div className="kpi-card red"><div className="label">Custo Google Ads</div><div className="value text-red">R$ {f$(totais?.total_custo)}</div></div>
         <div className="kpi-card green"><div className="label">Receita Comissões</div><div className="value text-green">R$ {f$(totais?.total_receita_brl)}</div><div className="sub">US$ {f$(totais?.total_receita_usd)}</div></div>
@@ -222,7 +260,7 @@ export default function Financeiro() {
       {/* PLATAFORMAS */}
       <div className="section">
         <h3 className="section-title">🏢 Resultado por Plataforma</h3>
-        {Object.entries(platData).sort((a,b)=>{const tA=Object.values(a[1]).flat().reduce((s,p)=>s+Number(p.vendas_brl),0);const tB=Object.values(b[1]).flat().reduce((s,p)=>s+Number(p.vendas_brl),0);return tB-tA;}).map(([plat,anosP])=>{
+        {Object.entries(platData).sort((a,b)=>{const tA=Object.values(a[1]).flat().reduce((s,p)=>s+Number(p.vendas_brl||0),0);const tB=Object.values(b[1]).flat().reduce((s,p)=>s+Number(p.vendas_brl||0),0);return tB-tA;}).map(([plat,anosP])=>{
           const isOpen=!collapsed[`p-${plat}`];const allRows=buildPlatRows(Object.values(anosP).flat(),plat);const pt=platYearTot(allRows,`TOTAL ${plat}`);const anosKeys=Object.keys(anosP).sort().reverse();
           return(<div key={plat} style={{marginBottom:14}}>
             <div onClick={()=>toggle(`p-${plat}`)} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'7px 12px',background:'var(--bg-secondary)',borderRadius:isOpen?'8px 8px 0 0':'8px',cursor:'pointer',border:'1px solid var(--border)',borderBottom:isOpen?'none':'1px solid var(--border)'}}>
@@ -240,32 +278,50 @@ export default function Financeiro() {
             </tbody></table></div></div>);})}
       </div>
 
-      {/* MODAL EDITAR FINANCEIRO POR PLATAFORMA */}
+      {/* MODAL EDITAR FINANCEIRO */}
       {showFinEdit && (
         <div className="modal-overlay" onClick={e=>{if(e.target===e.currentTarget)setShowFinEdit(false)}}>
-          <div className="modal" style={{maxWidth:800}}>
+          <div className="modal" style={{maxWidth:850}}>
             <h2>💰 Financeiro — {finEditPlat}</h2>
 
-            {/* Adicionar novo mês */}
-            <div style={{padding:12,background:'var(--bg-secondary)',borderRadius:8,border:'1px solid var(--accent-purple)',marginBottom:16}}>
-              <div style={{fontSize:'0.7rem',fontWeight:600,color:'var(--text-muted)',marginBottom:8}}>ADICIONAR / ATUALIZAR MÊS</div>
+            <div style={{padding:14,background:'var(--bg-secondary)',borderRadius:8,border:'1px solid var(--accent-purple)',marginBottom:16}}>
+              <div style={{fontSize:'0.7rem',fontWeight:600,color:'var(--text-muted)',marginBottom:10}}>ADICIONAR / ATUALIZAR MÊS</div>
               <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'flex-end'}}>
-                <div className="form-group" style={{minWidth:100}}>
-                  <label>Mês</label>
-                  <input type="month" value={finNewRow.periodo} onChange={e=>setFinNewRow(p=>({...p,periodo:e.target.value}))} style={{...inSt,width:120}} />
+                <div className="form-group" style={{minWidth:110}}>
+                  <label>Mês *</label>
+                  <select value={finNewRow.periodo} onChange={e=>setFinNewRow(p=>({...p,periodo:e.target.value}))} style={{...inSt,width:120,textAlign:'left'}}>
+                    <option value="">Selecione...</option>
+                    {monthOptions.map(m=><option key={m} value={m}>{m}</option>)}
+                  </select>
                 </div>
-                <div className="form-group"><label>Crédito Bruto U$</label><input type="number" step="0.01" value={finNewRow.credito_bruto_usd} onChange={e=>setFinNewRow(p=>({...p,credito_bruto_usd:e.target.value}))} style={inSt} /></div>
-                <div className="form-group"><label>Crédito Líq. U$</label><input type="number" step="0.01" value={finNewRow.credito_liq_usd} onChange={e=>setFinNewRow(p=>({...p,credito_liq_usd:e.target.value}))} style={inSt} /></div>
-                <div className="form-group"><label>Saque U$</label><input type="number" step="0.01" value={finNewRow.saque_usd} onChange={e=>setFinNewRow(p=>({...p,saque_usd:e.target.value}))} style={inSt} /></div>
-                <div className="form-group"><label>Saque R$</label><input type="number" step="0.01" value={finNewRow.saque_brl} onChange={e=>setFinNewRow(p=>({...p,saque_brl:e.target.value}))} style={inSt} /></div>
-                <div className="form-group"><label>Pendente U$</label><input type="number" step="0.01" value={finNewRow.pendente_usd} onChange={e=>setFinNewRow(p=>({...p,pendente_usd:e.target.value}))} style={inSt} /></div>
-                <div className="form-group"><label>Pendente R$</label><input type="number" step="0.01" value={finNewRow.pendente_brl} onChange={e=>setFinNewRow(p=>({...p,pendente_brl:e.target.value}))} style={inSt} /></div>
-                <div className="form-group"><label>Cotação</label><input type="number" step="0.01" value={finNewRow.cotacao} onChange={e=>setFinNewRow(p=>({...p,cotacao:e.target.value}))} style={{...inSt,width:55}} /></div>
+                <div className="form-group"><label>Crédito Bruto U$</label>
+                  <input type="number" step="0.01" value={finNewRow.credito_bruto_usd} onChange={e=>setFinNewRow(p=>({...p,credito_bruto_usd:e.target.value}))} style={inSt} />
+                </div>
+                <div className="form-group"><label>Taxa Plataf. %</label>
+                  <input type="number" step="0.1" value={finNewRow.taxa_pct} onChange={e=>setFinNewRow(p=>({...p,taxa_pct:e.target.value}))} style={{...inSt,width:55,color:'var(--accent-gold)'}} />
+                </div>
+                <div className="form-group"><label>Créd. Líquido U$ <span style={{fontSize:'0.5rem',color:'var(--text-muted)'}}>auto</span></label>
+                  <input type="number" value={credLiq.toFixed(2)} readOnly style={{...inSt,opacity:0.6,color:'var(--accent-cyan)'}} />
+                </div>
+                <div className="form-group"><label>Saque U$</label>
+                  <input type="number" step="0.01" value={finNewRow.saque_usd} onChange={e=>setFinNewRow(p=>({...p,saque_usd:e.target.value}))} style={inSt} />
+                </div>
+                <div className="form-group"><label>Saque R$</label>
+                  <input type="number" step="0.01" value={finNewRow.saque_brl} onChange={e=>setFinNewRow(p=>({...p,saque_brl:e.target.value}))} style={inSt} />
+                </div>
+                <div className="form-group"><label>Pendente U$</label>
+                  <input type="number" step="0.01" value={finNewRow.pendente_usd} onChange={e=>setFinNewRow(p=>({...p,pendente_usd:e.target.value}))} style={inSt} />
+                </div>
+                <div className="form-group"><label>Pendente R$</label>
+                  <input type="number" step="0.01" value={finNewRow.pendente_brl} onChange={e=>setFinNewRow(p=>({...p,pendente_brl:e.target.value}))} style={inSt} />
+                </div>
+                <div className="form-group"><label>Cotação</label>
+                  <input type="number" step="0.01" value={finNewRow.cotacao} onChange={e=>setFinNewRow(p=>({...p,cotacao:e.target.value}))} style={{...inSt,width:55}} />
+                </div>
                 <button className="btn-primary" style={{padding:'5px 12px',fontSize:'0.72rem',marginBottom:3}} onClick={saveFinRow}>✓ Salvar</button>
               </div>
             </div>
 
-            {/* Dados existentes */}
             <div className="table-wrapper" style={{maxHeight:'50vh',overflowY:'auto'}}>
               <table className="fin-table">
                 <thead><tr>
@@ -276,9 +332,9 @@ export default function Financeiro() {
                   <th>Cot.</th><th style={{width:40}}>Ações</th>
                 </tr></thead>
                 <tbody>
-                  {finEditData.length === 0 ? (
-                    <tr><td colSpan={9} style={{textAlign:'center',padding:20,color:'var(--text-muted)'}}>Nenhum registro financeiro</td></tr>
-                  ) : finEditData.map(r => (
+                  {finEditData.length===0?(
+                    <tr><td colSpan={9} style={{textAlign:'center',padding:20,color:'var(--text-muted)'}}>Nenhum registro</td></tr>
+                  ):finEditData.map(r=>(
                     <tr key={r.id}>
                       <td style={{textAlign:'left'}}>{r.periodo.substring(0,7)}</td>
                       <td className="v-cyan">{f$(r.credito_bruto_usd)}</td>
@@ -302,7 +358,7 @@ export default function Financeiro() {
         </div>
       )}
 
-      {toast && <div className={`toast toast-${toast.type}`}>{toast.msg}</div>}
+      {toast&&<div className={`toast toast-${toast.type}`}>{toast.msg}</div>}
     </div>
   );
 }
