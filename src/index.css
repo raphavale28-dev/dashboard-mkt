@@ -224,6 +224,81 @@ tbody td { padding: 6px 8px; white-space: nowrap; font-variant-numeric: tabular-
 .text-muted { color: var(--text-muted); }
 .fw-700 { font-weight: 700; }
 
+/* === LOGIN === */
+
+/* === FINANCIAL TABLE === */
+.fin-table { width: 100%; border-collapse: collapse; font-size: 0.72rem; table-layout: fixed; }
+.fin-table th, .fin-table td { padding: 6px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fin-table th { background: var(--bg-secondary); color: var(--text-secondary); font-weight: 600; font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.3px; border-bottom: 2px solid var(--border); position: sticky; top: 0; z-index: 2; text-align: right; }
+.fin-table th.center { text-align: center; }
+.fin-table th:first-child { text-align: left; width: 95px; }
+.fin-table tbody tr { border-bottom: 1px solid rgba(42,42,90,0.2); transition: background 0.1s; }
+.fin-table tbody tr:hover { background: var(--bg-card-hover); }
+.fin-table td { font-variant-numeric: tabular-nums; text-align: right; font-family: 'JetBrains Mono', 'Fira Code', monospace; font-size: 0.7rem; }
+.fin-table td:first-child { text-align: left; font-weight: 600; }
+
+/* Column group separators — subtle left border */
+.fin-sep { border-left: 1px solid rgba(100,100,150,0.25); }
+
+/* Total row */
+.fin-total { background: rgba(100,100,180,0.06) !important; }
+.fin-total td { font-weight: 700 !important; border-top: 1px solid rgba(100,100,150,0.3); border-bottom: 2px solid rgba(100,100,150,0.3); }
+
+/* Column group header colors — muted tones */
+.fin-hdr-gastos { color: #e88; border-bottom-color: rgba(200,80,80,0.4) !important; }
+.fin-hdr-vendas { color: #da6; border-bottom-color: rgba(200,160,60,0.4) !important; }
+.fin-hdr-receita { color: #8c8; border-bottom-color: rgba(80,180,80,0.4) !important; }
+.fin-hdr-saldo { color: #aaf; border-bottom-color: rgba(140,140,240,0.4) !important; }
+.fin-hdr-credito { color: #8cc; border-bottom-color: rgba(80,180,180,0.4) !important; }
+.fin-hdr-saque { color: #9bd; border-bottom-color: rgba(100,160,200,0.4) !important; }
+.fin-hdr-pendente { color: #ca8; border-bottom-color: rgba(180,150,80,0.4) !important; }
+
+/* Muted value colors */
+.v-neg { color: #e07070; }
+.v-pos { color: #60c080; }
+.v-gold { color: #d0a040; }
+.v-cyan { color: #60b0b0; }
+.v-blue { color: #80a0d0; }
+.v-muted { color: var(--text-muted); }
+.v-bold { font-weight: 700; }
+
+/* === LOGIN === */
+.login-overlay {
+  position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 9999;
+}
+.login-bg {
+  position: absolute; inset: 0;
+  background: var(--bg-primary);
+  background-image: radial-gradient(circle at 20% 50%, rgba(139,92,246,0.15) 0%, transparent 50%),
+                     radial-gradient(circle at 80% 50%, rgba(6,182,212,0.1) 0%, transparent 50%);
+  filter: blur(0px);
+}
+.login-box {
+  position: relative; z-index: 1;
+  background: var(--bg-card); border: 1px solid var(--border);
+  border-radius: 16px; padding: 36px 32px; width: 380px; max-width: 90vw;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+}
+.login-header { text-align: center; margin-bottom: 28px; }
+.login-header h2 { font-size: 1.4rem; margin-top: 8px; }
+.login-box .form-group { margin-bottom: 16px; }
+.login-box .form-group input {
+  width: 100%; background: var(--input-bg); border: 1px solid var(--border);
+  color: var(--text-primary); padding: 12px 14px; border-radius: 8px;
+  font-size: 0.9rem; font-family: inherit;
+}
+.login-box .form-group input:focus { outline: none; border-color: var(--accent-purple); box-shadow: 0 0 0 3px rgba(139,92,246,0.2); }
+.login-btn { width: 100%; justify-content: center; padding: 12px; font-size: 0.95rem; margin-top: 8px; }
+.login-error { color: var(--accent-red); font-size: 0.8rem; text-align: center; margin-bottom: 12px; padding: 8px; background: rgba(239,68,68,0.1); border-radius: 6px; }
+
+/* === LOGOUT === */
+.btn-logout {
+  background: transparent; border: 1px solid var(--border); color: var(--text-muted);
+  padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 0.75rem;
+  font-family: inherit; transition: all 0.2s;
+}
+.btn-logout:hover { border-color: var(--accent-red); color: var(--accent-red); }
+
 /* === RESPONSIVE === */
 @media (max-width: 768px) {
   .header { padding: 10px 12px; }
