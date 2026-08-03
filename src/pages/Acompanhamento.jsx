@@ -33,6 +33,7 @@ export default function Acompanhamento({ onDataChange }) {
   const [newRow, setNewRow] = useState({});
   const [savingInline, setSavingInline] = useState(false);
   const productSelectRef = useRef(null);
+  const saveButtonRef = useRef(null);
 
   const [editingId, setEditingId] = useState(null);
   const [showModal, setShowModal] = useState(false);
@@ -41,13 +42,20 @@ export default function Acompanhamento({ onDataChange }) {
 
   const [toast, setToast] = useState(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(null);
+  const [cotacaoMesAtual, setCotacaoMesAtual] = useState(5.08);
 
   // Filtered options (cascade when product selected)
   const [filteredPlataformas, setFilteredPlataformas] = useState([]);
   const [filteredContas, setFilteredContas] = useState([]);
   const [filteredStatuses, setFilteredStatuses] = useState([]);
 
-  useEffect(() => { loadFilters(); }, []);
+  useEffect(() => { loadFilters(); loadCotacaoAtual(); }, []);
+
+  async function loadCotacaoAtual() {
+    const mesAtual = localToday().substring(0,7);
+    const { data } = await supabase.from('cotacoes').select('valor').eq('mes', mesAtual).single();
+    if (data) setCotacaoMesAtual(Number(data.valor));
+  }
   useEffect(() => { loadData(); }, [page, filterProduto, filterMes, filterStatus, filterPlataforma, filterConta, filterDataIni, filterDataFim]);
   
   // Cascade: when product filter changes, update sub-filters
@@ -162,7 +170,7 @@ export default function Acompanhamento({ onDataChange }) {
       parc_superior: 0, parc_primeira: 0, estrategia_lance: 'CPA',
       orcamento_diario: 0, valor_cpa: 0, qtde_conversoes: 0,
       usd_conversoes: 0, brl_conversoes: 0, saldo: 0,
-      dominio: '', alteracoes: '', plataforma: 'ClickBank', observacoes: '', cotacao_dolar: 5.08,
+      dominio: '', alteracoes: '', plataforma: 'ClickBank', observacoes: '', cotacao_dolar: cotacaoMesAtual,
     };
   }
 
@@ -185,13 +193,16 @@ export default function Acompanhamento({ onDataChange }) {
       estrategia_lance: ativo?.estrategia_lance || u?.estrategia_lance || prev.estrategia_lance,
       orcamento_diario: ativo?.orcamento_diario || u?.orcamento_diario || prev.orcamento_diario,
       valor_cpa: ativo?.valor_cpa || u?.valor_cpa || prev.valor_cpa,
-      cotacao_dolar: ativo?.cotacao_dolar || u?.cotacao_dolar || prev.cotacao_dolar,
+      cotacao_dolar: cotacaoMesAtual || ativo?.cotacao_dolar || u?.cotacao_dolar || prev.cotacao_dolar,
     }));
   }
 
   function updateNewRow(field, value) {
     setNewRow(prev => {
       const u = { ...prev, [field]: value };
+      // Auto-calc BRL = USD × cotação
+      if (field==='usd_conversoes') { u.brl_conversoes = (Number(value||0) * Number(prev.cotacao_dolar||5.08)).toFixed(2); u.saldo = Number(u.brl_conversoes) - Number(prev.custo); }
+      if (field==='cotacao_dolar' && Number(prev.usd_conversoes||0)>0) { u.brl_conversoes = (Number(prev.usd_conversoes) * Number(value||5.08)).toFixed(2); u.saldo = Number(u.brl_conversoes) - Number(prev.custo); }
       if (['brl_conversoes','custo'].includes(field)) u.saldo = Number(field==='brl_conversoes'?value:prev.brl_conversoes) - Number(field==='custo'?value:prev.custo);
       if (['cliques','impressoes'].includes(field)) { const cl=Number(field==='cliques'?value:prev.cliques), im=Number(field==='impressoes'?value:prev.impressoes); u.ctr=im>0?cl/im:0; }
       if (['custo','cliques'].includes(field)) { const cu=Number(field==='custo'?value:prev.custo), cl=Number(field==='cliques'?value:prev.cliques); u.cpc_medio=cl>0?cu/cl:0; }
@@ -216,6 +227,17 @@ export default function Acompanhamento({ onDataChange }) {
     setSavingInline(false);
     if (error) { showToast('Erro: ' + error.message, 'error'); }
     else {
+      // Atualizar pendente da plataforma (venda nova = pendente sobe)
+      if (Number(newRow.usd_conversoes||0) > 0 && newRow.plataforma) {
+        const mes = (newRow.dia||'').substring(0,7) + '-01';
+        const cot = Number(newRow.cotacao_dolar||5.08);
+        const vendaUsd = Number(newRow.usd_conversoes||0);
+        const { data: fp } = await supabase.from('financeiro_plataforma').select('pendente_usd').eq('plataforma', newRow.plataforma).eq('periodo', mes).single();
+        if (fp) {
+          const novoPend = Number(fp.pendente_usd||0) + vendaUsd;
+          await supabase.from('financeiro_plataforma').update({ pendente_usd: novoPend, pendente_brl: novoPend * cot }).eq('plataforma', newRow.plataforma).eq('periodo', mes);
+        }
+      }
       showToast('Registro criado ✓');
       loadData(); loadFilters(); if (onDataChange) onDataChange();
       setNewRow(makeEmptyRow());
@@ -237,6 +259,9 @@ export default function Acompanhamento({ onDataChange }) {
   function updateForm(field, value) {
     setForm(prev => {
       const u = { ...prev, [field]: value };
+      // Auto-calc BRL = USD × cotação
+      if (field==='usd_conversoes') { u.brl_conversoes = (Number(value||0) * Number(prev.cotacao_dolar||5.08)).toFixed(2); u.saldo = Number(u.brl_conversoes) - Number(prev.custo); }
+      if (field==='cotacao_dolar' && Number(prev.usd_conversoes||0)>0) { u.brl_conversoes = (Number(prev.usd_conversoes) * Number(value||5.08)).toFixed(2); u.saldo = Number(u.brl_conversoes) - Number(prev.custo); }
       if (['brl_conversoes','custo'].includes(field)) u.saldo = Number(field==='brl_conversoes'?value:prev.brl_conversoes) - Number(field==='custo'?value:prev.custo);
       if (['cliques','impressoes'].includes(field)) { const cl=Number(field==='cliques'?value:prev.cliques), im=Number(field==='impressoes'?value:prev.impressoes); u.ctr=im>0?cl/im:0; }
       if (['custo','cliques'].includes(field)) { const cu=Number(field==='custo'?value:prev.custo), cl=Number(field==='cliques'?value:prev.cliques); u.cpc_medio=cl>0?cu/cl:0; }
@@ -260,9 +285,24 @@ export default function Acompanhamento({ onDataChange }) {
   }
 
   async function deleteRecord(id) {
+    // Buscar registro antes de deletar pra ajustar pendente
+    const { data: reg } = await supabase.from('registros').select('usd_conversoes,plataforma,dia,cotacao_dolar').eq('id', id).single();
     const { error } = await supabase.from('registros').delete().eq('id', id);
     if (error) showToast('Erro: '+error.message,'error');
-    else { showToast('Excluído ✓'); setShowDeleteConfirm(null); loadData(); loadFilters(); if(onDataChange)onDataChange(); }
+    else {
+      // Se tinha venda, reduzir pendente da plataforma
+      if (reg && Number(reg.usd_conversoes||0) > 0 && reg.plataforma) {
+        const mes = (reg.dia||'').substring(0,7) + '-01';
+        const cot = Number(reg.cotacao_dolar||5.08);
+        const vendaUsd = Number(reg.usd_conversoes||0);
+        const { data: fp } = await supabase.from('financeiro_plataforma').select('pendente_usd').eq('plataforma', reg.plataforma).eq('periodo', mes).single();
+        if (fp) {
+          const novoPend = Math.max(0, Number(fp.pendente_usd||0) - vendaUsd);
+          await supabase.from('financeiro_plataforma').update({ pendente_usd: novoPend, pendente_brl: novoPend * cot }).eq('plataforma', reg.plataforma).eq('periodo', mes);
+        }
+      }
+      showToast('Excluído ✓'); setShowDeleteConfirm(null); loadData(); loadFilters(); if(onDataChange)onDataChange();
+    }
   }
 
   const totalPages = Math.ceil(totalCount / PAGE_SIZE);
@@ -328,13 +368,14 @@ export default function Acompanhamento({ onDataChange }) {
             <thead><tr>
               <th style={{width:60}}>Ações</th><th>Cód</th><th>Status</th><th>Dia</th><th>Produto</th><th>Conta</th>
               <th className="num">Impr.</th><th className="num">Cliques</th><th className="num">CTR</th><th className="num">Custo</th><th className="num">CPC</th>
+              <th className="num">P.Sup</th><th className="num">P.1ª</th>
               <th className="num">Orç.</th><th className="num">CPA</th><th className="num">Conv.</th><th className="num">US$</th><th className="num">R$</th>
-              <th className="num">Saldo</th><th>Plataf.</th><th>Domínio</th><th>Estrat.</th><th className="num">Cot.</th>
+              <th className="num">Saldo</th><th>Plataf.</th><th>Domínio</th><th className="num">Cot.</th>
             </tr></thead>
             <tbody>
               {showInline && (
                 <tr className="inline-new-row">
-                  <td><button className="inline-save-btn" onClick={saveInlineRow} disabled={savingInline}>{savingInline?'...':'✓ Salvar'}</button></td>
+                  <td><button ref={saveButtonRef} className="inline-save-btn" onClick={saveInlineRow} disabled={savingInline}>{savingInline?'...':'✓ Salvar'}</button></td>
                   <td><input type="number" value={N.cod_produto} onChange={e=>updateNewRow('cod_produto',e.target.value)} style={{width:50}} /></td>
                   <td><select value={N.status} onChange={e=>updateNewRow('status',e.target.value)}><option value="Ativa">Ativa</option><option value="Pausada">Pausada</option></select></td>
                   <td><input type="date" value={N.dia} onChange={e=>updateNewRow('dia',e.target.value)} /></td>
@@ -347,6 +388,8 @@ export default function Acompanhamento({ onDataChange }) {
                   <td className="mono num" style={{fontSize:'0.65rem'}}>{N.ctr?(Number(N.ctr)*100).toFixed(1)+'%':'-'}</td>
                   <td><input type="number" step="0.01" value={N.custo} onChange={e=>updateNewRow('custo',e.target.value)} /></td>
                   <td className="mono num" style={{fontSize:'0.65rem'}}>{N.cpc_medio>0?fmt(N.cpc_medio):'-'}</td>
+                  <td className="mono num" style={{fontSize:'0.65rem'}}>{Number(N.parc_superior||0)>0?Math.round(Number(N.parc_superior)*100)+'%':'-'}</td>
+                  <td className="mono num" style={{fontSize:'0.65rem'}}>{Number(N.parc_primeira||0)>0?Math.round(Number(N.parc_primeira)*100)+'%':'-'}</td>
                   <td><input type="number" step="0.01" value={N.orcamento_diario} onChange={e=>updateNewRow('orcamento_diario',e.target.value)} /></td>
                   <td><input type="number" step="0.01" value={N.valor_cpa} onChange={e=>updateNewRow('valor_cpa',e.target.value)} /></td>
                   <td><input type="number" value={N.qtde_conversoes} onChange={e=>updateNewRow('qtde_conversoes',e.target.value)} style={{width:45}} /></td>
@@ -354,15 +397,14 @@ export default function Acompanhamento({ onDataChange }) {
                   <td><input type="number" step="0.01" value={N.brl_conversoes} onChange={e=>updateNewRow('brl_conversoes',e.target.value)} /></td>
                   <td className={`mono num fw-700 ${Number(N.saldo)>=0?'text-green':'text-red'}`} style={{fontSize:'0.7rem'}}>{fmt(N.saldo)}</td>
                   <td style={{fontSize:'0.65rem'}}>{N.plataforma}</td>
-                  <td><input value={N.dominio} onChange={e=>updateNewRow('dominio',e.target.value)} style={{width:80}} /></td>
-                  <td style={{fontSize:'0.65rem'}}>{N.estrategia_lance}</td>
+                  <td><input value={N.dominio} onChange={e=>updateNewRow('dominio',e.target.value)} onKeyDown={e=>{if(e.key==='Tab'){e.preventDefault();if(saveButtonRef.current)saveButtonRef.current.focus();}if(e.key==='Enter')saveInlineRow();}} style={{width:80}} /></td>
                   <td className="mono num" style={{fontSize:'0.65rem'}}>{Number(N.cotacao_dolar).toFixed(2)}</td>
                 </tr>
               )}
               {loading ? (
-                <tr><td colSpan={21} className="center" style={{padding:30}}>Carregando...</td></tr>
+                <tr><td colSpan={22} className="center" style={{padding:30}}>Carregando...</td></tr>
               ) : registros.length===0 ? (
-                <tr><td colSpan={21} className="center" style={{padding:30,color:'var(--text-muted)'}}>Nenhum registro</td></tr>
+                <tr><td colSpan={22} className="center" style={{padding:30,color:'var(--text-muted)'}}>Nenhum registro</td></tr>
               ) : registros.map(r => (
                 <tr key={r.id}>
                   <td><div className="row-actions">
@@ -379,6 +421,8 @@ export default function Acompanhamento({ onDataChange }) {
                   <td className="num mono">{r.ctr?(Number(r.ctr)*100).toFixed(1)+'%':'-'}</td>
                   <td className="num mono text-red">{r.custo>0?fmt(r.custo):'-'}</td>
                   <td className="num mono">{r.cpc_medio>0?fmt(r.cpc_medio):'-'}</td>
+                  <td className="num mono">{Number(r.parc_superior||0)>0?Math.round(Number(r.parc_superior)*100)+'%':'-'}</td>
+                  <td className="num mono">{Number(r.parc_primeira||0)>0?Math.round(Number(r.parc_primeira)*100)+'%':'-'}</td>
                   <td className="num mono">{r.orcamento_diario>0?fmt(r.orcamento_diario):'-'}</td>
                   <td className="num mono">{r.valor_cpa>0?fmt(r.valor_cpa):'-'}</td>
                   <td className="num center fw-700 text-gold">{r.qtde_conversoes>0?r.qtde_conversoes:'-'}</td>
@@ -387,7 +431,6 @@ export default function Acompanhamento({ onDataChange }) {
                   <td className={`num mono fw-700 ${Number(r.saldo)>0?'text-green':Number(r.saldo)<0?'text-red':''}`}>{Number(r.saldo)!==0?fmt(r.saldo):'-'}</td>
                   <td>{r.plataforma}</td>
                   <td className="text-muted">{r.dominio||'-'}</td>
-                  <td>{r.estrategia_lance||'-'}</td>
                   <td className="num mono">{r.cotacao_dolar>0?Number(r.cotacao_dolar).toFixed(2):'-'}</td>
                 </tr>
               ))}
@@ -420,7 +463,6 @@ export default function Acompanhamento({ onDataChange }) {
               <div className="form-group"><label>Impressões</label><input type="number" value={form.impressoes} onChange={e=>updateForm('impressoes',e.target.value)} /></div>
               <div className="form-group"><label>Cliques</label><input type="number" value={form.cliques} onChange={e=>updateForm('cliques',e.target.value)} /></div>
               <div className="form-group"><label>Custo (R$)</label><input type="number" step="0.01" value={form.custo} onChange={e=>updateForm('custo',e.target.value)} /></div>
-              <div className="form-group"><label>Estratégia</label><select value={form.estrategia_lance} onChange={e=>updateForm('estrategia_lance',e.target.value)}><option value="CPA">CPA</option><option value="CPC">CPC</option><option value="Review CPA">Review CPA</option></select></div>
               <div className="form-group"><label>Orçamento (R$)</label><input type="number" step="0.01" value={form.orcamento_diario} onChange={e=>updateForm('orcamento_diario',e.target.value)} /></div>
               <div className="form-group"><label>Valor CPA (R$)</label><input type="number" step="0.01" value={form.valor_cpa} onChange={e=>updateForm('valor_cpa',e.target.value)} /></div>
               <div className="form-group"><label>Qtde. Conv.</label><input type="number" value={form.qtde_conversoes} onChange={e=>updateForm('qtde_conversoes',e.target.value)} /></div>

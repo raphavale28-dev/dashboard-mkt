@@ -17,7 +17,12 @@ export default function InfoGerais() {
 
   const [editingId, setEditingId] = useState(null);
   const [editForm, setEditForm] = useState({});
-  const [deleteTarget, setDeleteTarget] = useState(null); // {id, produto, conta}
+  const [deleteTarget, setDeleteTarget] = useState(null);
+
+  // Cotação form
+  const [newCotMes, setNewCotMes] = useState('');
+  const [newCotValor, setNewCotValor] = useState('');
+  const [editCotMes, setEditCotMes] = useState(null);
 
   useEffect(() => { loadData(); }, []);
 
@@ -141,6 +146,32 @@ export default function InfoGerais() {
       setDeleteTarget(null);
       loadData();
     }
+  }
+
+  async function saveCotacao() {
+    if (!newCotMes || !newCotValor) { showToast('Preencha mês e valor', 'error'); return; }
+    const mes = newCotMes;
+    const valor = Number(newCotValor);
+    // Upsert: insert or update
+    const { data: existing } = await supabase.from('cotacoes').select('id').eq('mes', mes);
+    let error;
+    if (existing && existing.length > 0) {
+      ({ error } = await supabase.from('cotacoes').update({ valor }).eq('mes', mes));
+    } else {
+      ({ error } = await supabase.from('cotacoes').insert({ mes, valor }));
+    }
+    if (error) { showToast('Erro: ' + error.message, 'error'); return; }
+    // Atualizar também financeiro_mensal e financeiro_plataforma com a nova cotação
+    await supabase.from('financeiro_mensal').update({ cotacao: valor }).eq('periodo', mes + '-01');
+    showToast('Cotação salva ✓');
+    setNewCotMes(''); setNewCotValor(''); setEditCotMes(null);
+    loadData();
+  }
+
+  function startEditCot(c) {
+    setEditCotMes(c.mes);
+    setNewCotMes(c.mes);
+    setNewCotValor(c.valor);
   }
 
   if (loading) return <div className="loading">Carregando...</div>;
@@ -315,6 +346,26 @@ export default function InfoGerais() {
       {/* COTAÇÕES */}
       <div className="section">
         <h3 className="section-title">💱 Cotações Dólar por Mês</h3>
+
+        {/* Form adicionar/editar cotação */}
+        <div style={{padding:12,background:'var(--bg-secondary)',borderRadius:8,border:'1px solid var(--accent-cyan)',marginBottom:16}}>
+          <div style={{display:'flex',gap:10,alignItems:'flex-end',flexWrap:'wrap'}}>
+            <div className="form-group" style={{minWidth:110}}>
+              <label>{editCotMes ? 'Editando' : 'Novo Mês'}</label>
+              <select value={newCotMes} onChange={e=>setNewCotMes(e.target.value)} style={{background:'var(--input-bg)',border:'1px solid var(--border)',color:'var(--text-primary)',padding:'5px 8px',borderRadius:4,fontSize:'0.75rem',fontFamily:'inherit'}}>
+                <option value="">Selecione...</option>
+                {(() => { const opts=[]; const now=new Date(); for(let i=0;i<24;i++){const d=new Date(now.getFullYear(),now.getMonth()+3-i,1);const v=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;opts.push(v);} return opts.map(v=><option key={v} value={v}>{v}</option>); })()}
+              </select>
+            </div>
+            <div className="form-group" style={{minWidth:80}}>
+              <label>Cotação R$</label>
+              <input type="number" step="0.01" value={newCotValor} onChange={e=>setNewCotValor(e.target.value)} placeholder="5.08" style={{background:'var(--input-bg)',border:'1px solid var(--border)',color:'var(--accent-cyan)',padding:'5px 8px',borderRadius:4,fontSize:'0.75rem',fontFamily:'inherit',width:70,textAlign:'right'}} />
+            </div>
+            <button className="btn-primary" style={{padding:'5px 12px',fontSize:'0.72rem',marginBottom:3}} onClick={saveCotacao}>✓ {editCotMes ? 'Atualizar' : 'Salvar'}</button>
+            {editCotMes && <button className="btn-secondary" style={{padding:'5px 10px',fontSize:'0.72rem',marginBottom:3}} onClick={()=>{setEditCotMes(null);setNewCotMes('');setNewCotValor('');}}>Cancelar</button>}
+          </div>
+        </div>
+
         {anosC.map(ano => {
           const meses = cotPorAno[ano]; const collapsed = collapsedYears[ano];
           const media = meses.reduce((s, c) => s + Number(c.valor), 0) / meses.length;
@@ -325,8 +376,12 @@ export default function InfoGerais() {
                 <span className="text-cyan" style={{ fontSize:'0.85rem', fontWeight:600 }}>Média: R$ {media.toFixed(2)}</span>
               </div>
               {!collapsed && (
-                <div className="table-wrapper"><table><thead><tr><th>Mês</th><th className="num">Cotação R$/US$</th></tr></thead><tbody>
-                  {meses.map(c => (<tr key={c.mes}><td className="mono">{c.mes}</td><td className="num mono fw-700 text-cyan">R$ {Number(c.valor).toFixed(2)}</td></tr>))}
+                <div className="table-wrapper"><table><thead><tr><th style={{textAlign:'left'}}>Mês</th><th className="num">Cotação R$/US$</th><th style={{width:50}}>Ação</th></tr></thead><tbody>
+                  {meses.map(c => (<tr key={c.mes}>
+                    <td className="mono" style={{textAlign:'left'}}>{c.mes}</td>
+                    <td className="num mono fw-700 text-cyan">R$ {Number(c.valor).toFixed(2)}</td>
+                    <td><button className="row-btn" onClick={()=>startEditCot(c)} title="Editar" style={{fontSize:'0.65rem'}}>✏️</button></td>
+                  </tr>))}
                 </tbody></table></div>
               )}
             </div>
