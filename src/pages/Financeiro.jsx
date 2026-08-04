@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 
 function f$(v) { return Number(v||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}); }
@@ -80,6 +80,18 @@ export default function Financeiro() {
   const [showSaqueModal, setShowSaqueModal] = useState(false);
   const [saqueEdit, setSaqueEdit] = useState({ periodo:'', saque_usd:'', saque_brl:'', cotacao:'', pendente_usd:'', pendente_brl:'', taxa_usd:'' });
 
+  // Cartão de crédito
+  const [cartaoMensal, setCartaoMensal] = useState([]);
+  const [showCartaoModal, setShowCartaoModal] = useState(false);
+  const [cartaoModalTipo, setCartaoModalTipo] = useState('anuncio'); // 'anuncio' | 'outros'
+  const [cartaoModalPer, setCartaoModalPer] = useState('');
+  const [cartaoLancs, setCartaoLancs] = useState([]);
+  const [contasAds, setContasAds] = useState([]);
+  const [newCartao, setNewCartao] = useState({ data:'', conta:'', descricao:'', valor:'' });
+  const [editCartaoId, setEditCartaoId] = useState(null);
+  const cartaoContaRef = useRef(null);
+  const cartaoDescRef = useRef(null);
+
   useEffect(() => { loadData(); }, []);
 
   function initLanc() {
@@ -89,7 +101,7 @@ export default function Financeiro() {
   function showToast(msg,type='success'){setToast({msg,type});setTimeout(()=>setToast(null),3000);}
 
   async function loadData() {
-    const [t,c,f,p,lm,pend,pm] = await Promise.all([
+    const [t,c,f,p,lm,pend,pm,cm,ca] = await Promise.all([
       supabase.from('v_totais').select('*'),
       supabase.from('v_consolidado_mensal').select('*'),
       supabase.from('financeiro_mensal').select('*').order('periodo'),
@@ -97,6 +109,8 @@ export default function Financeiro() {
       supabase.from('v_lancamentos_mensal').select('*'),
       supabase.rpc('get_pendente_plataforma'),
       supabase.from('v_pendente_mensal').select('*'),
+      supabase.from('cartao_mensal').select('*').order('periodo'),
+      supabase.from('contas_ads').select('*').eq('status','Ativa').order('conta'),
     ]);
     if (t.data?.length) setTotais(t.data[0]);
     if (c.data) setConsolidado(c.data);
@@ -105,6 +119,8 @@ export default function Financeiro() {
     if (lm.data) setLancMensal(lm.data);
     if (pend.data) setPendentes(pend.data);
     if (pm.data) setPendMensal(pm.data);
+    if (cm.data) setCartaoMensal(cm.data);
+    if (ca.data) setContasAds(ca.data);
     setLoading(false);
   }
 
@@ -187,10 +203,93 @@ export default function Financeiro() {
     await supabase.from('financeiro_mensal').update({ saque_usd: totUsd, saque_brl: totBrl }).eq('periodo', per);
   }
 
+  // === CARTÃO MODAL ===
+  async function openCartaoModal(periodo, tipo) {
+    setCartaoModalPer(periodo);
+    setCartaoModalTipo(tipo);
+    // Recarregar contas ativas
+    const { data: ca } = await supabase.from('contas_ads').select('*').order('conta');
+    if (ca) setContasAds(ca);
+    setNewCartao({ data: periodo+'-15', conta: ca?.[0]?.conta||'', descricao:'', valor:'' });
+    loadCartaoLancs(periodo, tipo);
+    setShowCartaoModal(true);
+  }
+
+  async function loadCartaoLancs(periodo, tipo) {
+    const per = periodo + '-01';
+    const { data } = await supabase.from('lancamentos_cartao')
+      .select('*').eq('periodo', per).eq('tipo', tipo)
+      .order('data_lancamento', { ascending: false });
+    setCartaoLancs(data || []);
+  }
+
+  async function saveCartaoLanc() {
+    if (!newCartao.valor) { showToast('Informe o valor', 'error'); return; }
+    const per = cartaoModalPer + '-01';
+    const row = {
+      periodo: per,
+      data_lancamento: newCartao.data || cartaoModalPer+'-15',
+      tipo: cartaoModalTipo,
+      conta: cartaoModalTipo === 'anuncio' ? newCartao.conta : null,
+      descricao: cartaoModalTipo === 'outros' ? newCartao.descricao : null,
+      valor: Number(newCartao.valor),
+    };
+    let error;
+    if (editCartaoId) {
+      ({ error } = await supabase.from('lancamentos_cartao').update(row).eq('id', editCartaoId));
+    } else {
+      ({ error } = await supabase.from('lancamentos_cartao').insert(row));
+    }
+    if (error) { showToast('Erro: ' + error.message, 'error'); return; }
+    await recalcCartaoMes(cartaoModalPer);
+    showToast(editCartaoId ? 'Atualizado ✓' : 'Lançamento salvo ✓');
+    setEditCartaoId(null);
+    setNewCartao(p => ({ ...p, valor:'', descricao:'' }));
+    loadCartaoLancs(cartaoModalPer, cartaoModalTipo);
+    loadData();
+    // Foco volta pro campo principal
+    setTimeout(() => {
+      if (cartaoModalTipo === 'anuncio' && cartaoContaRef.current) cartaoContaRef.current.focus();
+      if (cartaoModalTipo === 'outros' && cartaoDescRef.current) cartaoDescRef.current.focus();
+    }, 100);
+  }
+
+  function editCartaoLanc(l) {
+    setEditCartaoId(l.id);
+    setNewCartao({ data: l.data_lancamento, conta: l.conta||'', descricao: l.descricao||'', valor: String(l.valor) });
+  }
+
+  async function deleteCartaoLanc(id) {
+    await supabase.from('lancamentos_cartao').delete().eq('id', id);
+    await recalcCartaoMes(cartaoModalPer);
+    showToast('Removido ✓');
+    loadCartaoLancs(cartaoModalPer, cartaoModalTipo);
+    loadData();
+  }
+
+  async function recalcCartaoMes(periodo) {
+    const per = periodo + '-01';
+    const { data: lancs } = await supabase.from('lancamentos_cartao').select('tipo,valor').eq('periodo', per);
+    const lancTotal = (lancs||[]).filter(l=>l.tipo==='anuncio').reduce((s,l)=>s+Number(l.valor||0),0);
+    const demaisTotal = (lancs||[]).filter(l=>l.tipo==='outros').reduce((s,l)=>s+Number(l.valor||0),0);
+    // Anúncios Google = soma de custos do registros daquele mês (negativo)
+    const { data: custos } = await supabase.from('registros').select('custo').eq('mes', per);
+    const anunciosGoogle = -((custos||[]).reduce((s,r)=>s+Number(r.custo||0),0));
+    // Saldo pendente = anterior + anúncios + lançamento
+    const { data: prevRow } = await supabase.from('cartao_mensal').select('saldo_pendente').lt('periodo', per).order('periodo',{ascending:false}).limit(1);
+    const prevSaldo = prevRow?.length ? Number(prevRow[0].saldo_pendente||0) : 0;
+    const saldoPend = prevSaldo + anunciosGoogle + lancTotal;
+    const totalCartao = -(Math.abs(lancTotal)) + demaisTotal;
+    await supabase.from('cartao_mensal').upsert({
+      periodo: per, anuncios_google: anunciosGoogle, lancamento_cartao: lancTotal,
+      saldo_pendente: saldoPend, demais_gastos: demaisTotal, total_cartao: totalCartao
+    }, { onConflict: 'periodo' });
+  }
+
   useEffect(() => {
     if (porPlataforma.length>0) {
       const plats=[...new Set(porPlataforma.map(p=>p.plataforma))];
-      const init={'m-2025':true}; plats.forEach(p=>{init[`p-${p}`]=true;});
+      const init={'m-2025':true,'m-2026':true,'cart-2025':true,'cart-2026':true}; plats.forEach(p=>{init[`p-${p}`]=true;});
       setCollapsed(prev=>({...init,...prev}));
     }
   }, [porPlataforma]);
@@ -479,6 +578,70 @@ export default function Financeiro() {
             </tbody></table></div></div>);})}
       </div>
 
+      {/* CARTÃO DE CRÉDITO */}
+      <div className="section">
+        <h3 className="section-title">💳 Cartão de Crédito</h3>
+        {(() => {
+          // Map gastos por mês do consolidado (dinâmico)
+          const gastosMap = {};
+          consolidado.forEach(c => { gastosMap[c.periodo] = Number(c.gastos_mes||0); });
+
+          const cmPorAno = {};
+          cartaoMensal.forEach(c => { const ano = c.periodo.substring(0,4); if (!cmPorAno[ano]) cmPorAno[ano] = []; cmPorAno[ano].push(c); });
+          const anosC = Object.keys(cmPorAno).sort().reverse();
+          return anosC.map(ano => {
+            const meses = [...cmPorAno[ano]].sort((a,b) => b.periodo.localeCompare(a.periodo));
+            const isOpen = !collapsed[`cart-${ano}`];
+            const totLanc = meses.reduce((s,m) => s+Number(m.lancamento_cartao||0),0);
+            const totDemais = meses.reduce((s,m) => s+Number(m.demais_gastos||0),0);
+            const totAnun = meses.reduce((s,m) => s+(gastosMap[m.periodo.substring(0,7)]||Number(m.anuncios_google||0)),0);
+            const totCart = meses.reduce((s,m) => s+Number(m.total_cartao||0),0);
+            return (
+              <div key={ano} style={{marginBottom:14}}>
+                <div onClick={()=>toggle(`cart-${ano}`)} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'7px 12px',background:'var(--bg-secondary)',borderRadius:isOpen?'8px 8px 0 0':'8px',cursor:'pointer',border:'1px solid var(--border)',borderBottom:isOpen?'none':'1px solid var(--border)'}}>
+                  <span style={{fontWeight:700,fontSize:'0.85rem'}}>{isOpen?'▼':'▶'} {ano} <span style={{fontWeight:400,color:'var(--text-muted)',fontSize:'0.75rem',marginLeft:8}}>{meses.length} meses</span></span>
+                </div>
+                <div className="table-wrapper" style={{borderRadius:'0 0 8px 8px'}}>
+                  <table className="fin-table">
+                    <thead><tr>
+                      <th style={{textAlign:'left'}}>Período</th>
+                      <th>Anúncios Google</th>
+                      <th>Lanç. Cartão</th>
+                      <th>Saldo Pendente</th>
+                      <th>Demais Gastos</th>
+                      <th>Total Cartão</th>
+                    </tr></thead>
+                    <tbody>
+                      <tr className="fin-total">
+                        <td style={{textAlign:'left'}}>TOTAL {ano}</td>
+                        <td className="v-neg">{f$(totAnun)}</td>
+                        <td className="v-neg">{f$(-Math.abs(totLanc))}</td>
+                        <td className={Number(meses[0]?.saldo_pendente||0)<0?'v-neg':'v-pos'}>{f$(meses[0]?.saldo_pendente||0)}</td>
+                        <td className="v-neg">{f$(totDemais)}</td>
+                        <td className="v-neg">{f$(totCart)}</td>
+                      </tr>
+                      {isOpen && meses.map(m => {
+                        const per = m.periodo.substring(0,7);
+                        return (
+                          <tr key={per}>
+                            <td style={{textAlign:'left',cursor:'pointer',textDecoration:'underline',textDecorationStyle:'dotted',textUnderlineOffset:3}} onClick={()=>openCartaoModal(per,'anuncio')}>{per}</td>
+                            <td className="v-neg">{(() => { const g = gastosMap[per] || Number(m.anuncios_google||0); return g!==0 ? f$(-Math.abs(g)) : '-'; })()}</td>
+                            <td className="v-neg" style={{cursor:'pointer'}} onClick={()=>openCartaoModal(per,'anuncio')}>{Number(m.lancamento_cartao||0)!==0?f$(-Math.abs(Number(m.lancamento_cartao))):'-'}</td>
+                            <td className={Number(m.saldo_pendente||0)<0?'v-neg':'v-pos'}>{f$(m.saldo_pendente)}</td>
+                            <td className="v-neg" style={{cursor:'pointer'}} onClick={()=>openCartaoModal(per,'outros')}>{Number(m.demais_gastos||0)!==0?f$(m.demais_gastos):'-'}</td>
+                            <td className="v-neg">{Number(m.total_cartao||0)!==0?f$(m.total_cartao):'-'}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          });
+        })()}
+      </div>
+
       {/* MODAL LANÇAMENTOS */}
       {showModal && (
         <div className="modal-overlay" onClick={e=>{if(e.target===e.currentTarget)setShowModal(false)}}>
@@ -703,6 +866,77 @@ export default function Financeiro() {
 
             <div className="modal-actions" style={{marginTop:16}}>
               <button className="btn-secondary" onClick={()=>setShowSaqueModal(false)}>Fechar</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL CARTÃO */}
+      {showCartaoModal && (
+        <div className="modal-overlay" onClick={e=>{if(e.target===e.currentTarget)setShowCartaoModal(false)}}>
+          <div className="modal" style={{maxWidth:650}}>
+            <h2>{cartaoModalTipo==='anuncio'?'💳 Lançamentos Cartão':'📋 Demais Gastos'} — {cartaoModalPer}</h2>
+
+            <div style={{padding:14,background:'var(--bg-secondary)',borderRadius:8,border:'1px solid var(--accent-purple)',marginBottom:16,marginTop:12}}>
+              <div style={{fontSize:'0.7rem',fontWeight:600,color:'var(--text-muted)',marginBottom:10}}>NOVO LANÇAMENTO</div>
+              <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'flex-end'}}>
+                <div className="form-group" style={{minWidth:110}}>
+                  <label>Data</label>
+                  <input type="date" value={newCartao.data} onChange={e=>setNewCartao(p=>({...p,data:e.target.value}))} style={{...inSt,width:120,textAlign:'left'}} />
+                </div>
+                {cartaoModalTipo==='anuncio' ? (
+                  <div className="form-group" style={{minWidth:100}}>
+                    <label>Conta</label>
+                    <select ref={cartaoContaRef} value={newCartao.conta} onChange={e=>setNewCartao(p=>({...p,conta:e.target.value}))} style={{...inSt,width:110,textAlign:'left'}}>
+                      {contasAds.map(c=><option key={c.id} value={c.conta}>{c.conta}</option>)}
+                    </select>
+                  </div>
+                ) : (
+                  <div className="form-group" style={{minWidth:120}}>
+                    <label>Descrição</label>
+                    <input ref={cartaoDescRef} type="text" value={newCartao.descricao} onChange={e=>setNewCartao(p=>({...p,descricao:e.target.value}))} style={{...inSt,width:150,textAlign:'left'}} placeholder="Ex: Hosting" />
+                  </div>
+                )}
+                <div className="form-group">
+                  <label>Valor R$</label>
+                  <input type="number" step="0.01" value={newCartao.valor} onChange={e=>setNewCartao(p=>({...p,valor:e.target.value}))} onKeyDown={e=>{if(e.key==='Tab'||e.key==='Enter'){e.preventDefault();saveCartaoLanc();}}} style={{...inSt,color:Number(newCartao.valor||0)>=0?'var(--accent-green)':'var(--accent-red)'}} placeholder="-100.00" />
+                </div>
+                <button className="btn-primary" style={{padding:'5px 12px',fontSize:'0.72rem',marginBottom:3}} onClick={saveCartaoLanc}>✓ {editCartaoId?'Atualizar':'Salvar'}</button>
+                {editCartaoId && <button className="btn-secondary" style={{padding:'5px 10px',fontSize:'0.72rem',marginBottom:3}} onClick={()=>{setEditCartaoId(null);setNewCartao(p=>({...p,valor:'',descricao:''}));}}>Cancelar</button>}
+              </div>
+            </div>
+
+            <div className="table-wrapper" style={{maxHeight:'40vh',overflowY:'auto'}}>
+              <table className="fin-table">
+                <thead><tr>
+                  <th style={{textAlign:'left'}}>Data</th>
+                  {cartaoModalTipo==='anuncio'?<th>Conta</th>:<th style={{textAlign:'left'}}>Descrição</th>}
+                  <th>Valor R$</th>
+                  <th style={{width:40}}>Ação</th>
+                </tr></thead>
+                <tbody>
+                  {cartaoLancs.length===0?(
+                    <tr><td colSpan={4} style={{textAlign:'center',padding:20,color:'var(--text-muted)'}}>Nenhum lançamento</td></tr>
+                  ):cartaoLancs.map(l=>(
+                    <tr key={l.id}>
+                      <td style={{textAlign:'left'}}>{fDate(l.data_lancamento)}</td>
+                      {cartaoModalTipo==='anuncio'?<td>{l.conta}</td>:<td style={{textAlign:'left'}}>{l.descricao||'-'}</td>}
+                      <td className={Number(l.valor)>=0?'v-pos':'v-neg'}>{f$(l.valor)}</td>
+                      <td><div style={{display:'flex',gap:4}}><button className="row-btn" onClick={()=>editCartaoLanc(l)} title="Editar">✏️</button><button className="row-btn del" onClick={()=>deleteCartaoLanc(l.id)} title="Excluir">🗑️</button></div></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {cartaoLancs.length > 0 && (
+              <div style={{display:'flex',gap:16,marginTop:12,padding:10,background:'var(--bg-secondary)',borderRadius:8,fontSize:'0.72rem'}}>
+                <span style={{color:'var(--accent-cyan)'}}>Total: {cartaoLancs.length}x = R$ {f$(cartaoLancs.reduce((s,l)=>s+Number(l.valor||0),0))}</span>
+              </div>
+            )}
+
+            <div className="modal-actions" style={{marginTop:16}}>
+              <button className="btn-secondary" onClick={()=>setShowCartaoModal(false)}>Fechar</button>
             </div>
           </div>
         </div>

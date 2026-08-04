@@ -5,6 +5,9 @@ function fmt(v) { return Number(v || 0).toLocaleString('pt-BR', { minimumFractio
 
 export default function InfoGerais() {
   const [cotacoes, setCotacoes] = useState([]);
+  const [contasAds, setContasAds] = useState([]);
+  const [newConta, setNewConta] = useState({ mcc:'', conta:'', cod_conta:'', email:'', status:'Ativa' });
+  const [editContaId, setEditContaId] = useState(null);
   const [ativos, setAtivos] = useState([]);
   const [catalogo, setCatalogo] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -29,14 +32,16 @@ export default function InfoGerais() {
   function showToast(msg, type = 'success') { setToast({ msg, type }); setTimeout(() => setToast(null), 3000); }
 
   async function loadData() {
-    const [c, a, cat] = await Promise.all([
+    const [c, a, cat, ca] = await Promise.all([
       supabase.from('cotacoes').select('*').order('mes', { ascending: false }),
       supabase.from('produtos_ativos').select('*').order('produto'),
       supabase.from('produtos_catalogo').select('cod, nome, plataforma, comissao_usd, comissao_brl').order('nome'),
+      supabase.from('contas_ads').select('*').order('status,conta'),
     ]);
     if (c.data) setCotacoes(c.data);
     if (a.data) setAtivos(a.data);
     if (cat.data) setCatalogo(cat.data);
+    if (ca.data) setContasAds(ca.data);
     setLoading(false);
   }
 
@@ -341,6 +346,46 @@ export default function InfoGerais() {
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* CONTAS ADS */}
+      <div className="section">
+        <h3 className="section-title">🏦 Contas Google Ads</h3>
+        <div style={{padding:12,background:'var(--bg-secondary)',borderRadius:8,border:'1px solid var(--accent-cyan)',marginBottom:16}}>
+          <div style={{fontSize:'0.7rem',fontWeight:600,color:'var(--text-muted)',marginBottom:10}}>{editContaId?'EDITAR CONTA':'NOVA CONTA'}</div>
+          <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'flex-end'}}>
+            <div className="form-group"><label>MCC</label><input value={newConta.mcc} onChange={e=>setNewConta(p=>({...p,mcc:e.target.value}))} style={{background:'var(--input-bg)',border:'1px solid var(--border)',color:'var(--text-primary)',padding:'5px 6px',borderRadius:4,fontSize:'0.72rem',width:70}} placeholder="MCC 01" /></div>
+            <div className="form-group"><label>Conta *</label><input value={newConta.conta} onChange={e=>setNewConta(p=>({...p,conta:e.target.value}))} style={{background:'var(--input-bg)',border:'1px solid var(--border)',color:'var(--text-primary)',padding:'5px 6px',borderRadius:4,fontSize:'0.72rem',width:70}} placeholder="02-3" /></div>
+            <div className="form-group"><label>Cód. Conta</label><input value={newConta.cod_conta} onChange={e=>setNewConta(p=>({...p,cod_conta:e.target.value}))} style={{background:'var(--input-bg)',border:'1px solid var(--border)',color:'var(--text-primary)',padding:'5px 6px',borderRadius:4,fontSize:'0.72rem',width:110}} placeholder="xxx-xxx-xxxx" /></div>
+            <div className="form-group"><label>E-mail</label><input value={newConta.email} onChange={e=>setNewConta(p=>({...p,email:e.target.value}))} style={{background:'var(--input-bg)',border:'1px solid var(--border)',color:'var(--text-primary)',padding:'5px 6px',borderRadius:4,fontSize:'0.72rem',width:120}} placeholder="email" /></div>
+            <div className="form-group"><label>Status</label><select value={newConta.status} onChange={e=>setNewConta(p=>({...p,status:e.target.value}))} style={{background:'var(--input-bg)',border:'1px solid var(--border)',color:'var(--text-primary)',padding:'5px 6px',borderRadius:4,fontSize:'0.72rem'}}><option value="Ativa">Ativa</option><option value="Pausada">Pausada</option><option value="Pendente">Pendente</option></select></div>
+            <button className="btn-primary" style={{padding:'5px 12px',fontSize:'0.72rem',marginBottom:3}} onClick={async()=>{
+              if(!newConta.conta){showToast('Conta obrigatória','error');return;}
+              let error;
+              if(editContaId){({error}=await supabase.from('contas_ads').update(newConta).eq('id',editContaId));}
+              else{({error}=await supabase.from('contas_ads').insert(newConta));}
+              if(error){showToast('Erro: '+error.message,'error');return;}
+              showToast(editContaId?'Conta atualizada ✓':'Conta adicionada ✓');
+              setNewConta({mcc:'',conta:'',cod_conta:'',email:'',status:'Ativa'});setEditContaId(null);loadData();
+            }}>✓ {editContaId?'Atualizar':'Salvar'}</button>
+            {editContaId && <button className="btn-secondary" style={{padding:'5px 10px',fontSize:'0.72rem',marginBottom:3}} onClick={()=>{setEditContaId(null);setNewConta({mcc:'',conta:'',cod_conta:'',email:'',status:'Ativa'});}}>Cancelar</button>}
+          </div>
+        </div>
+        <div className="table-wrapper"><table>
+          <thead><tr><th style={{textAlign:'left'}}>MCC</th><th>Conta</th><th>Cód. Conta</th><th>E-mail</th><th>Status</th><th style={{width:50}}>Ação</th></tr></thead>
+          <tbody>
+            {contasAds.map(c=>(
+              <tr key={c.id}>
+                <td style={{textAlign:'left'}}>{c.mcc||'-'}</td>
+                <td className="fw-700">{c.conta}</td>
+                <td className="mono">{c.cod_conta||'-'}</td>
+                <td>{c.email||'-'}</td>
+                <td><span className={`status-pill ${c.status==='Ativa'?'st-ativa':c.status==='Pendente'?'st-pendente':'st-pausada'}`}><span className="dot"></span>{c.status}</span></td>
+                <td><button className="row-btn" onClick={()=>{setEditContaId(c.id);setNewConta({mcc:c.mcc||'',conta:c.conta,cod_conta:c.cod_conta||'',email:c.email||'',status:c.status});}} title="Editar">✏️</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
       </div>
 
       {/* COTAÇÕES */}
